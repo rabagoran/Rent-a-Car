@@ -60,6 +60,19 @@
         </div>
     </section>
 
+    <section>
+        <form class="form-box" method="post" action="/api/change-password">
+            <h2>Change password</h2>
+            <label>Current password
+                <input type="password" name="old_password" required>
+            </label>
+            <label>New password
+                <input type="password" name="new_password" minlength="8" required>
+            </label>
+            <button class="btn" type="submit">Save password</button>
+        </form>
+    </section>
+
     <footer>
         <div class="container footer-inner">
             <span>© 2026 RentACar</span>

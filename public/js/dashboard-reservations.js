@@ -1,4 +1,4 @@
-// Rezervimet: tabela, numrat dhe butonat Confirm / Cancel
+// Rezervimet: tabela, numrat dhe butonat Confirm / Cancel / Complete
 
 // Krijon nje buton qe ndryshon statusin e rezervimit
 function statusButton(id, status, text, color) {
@@ -37,6 +37,8 @@ fetch("/api/reservations")
             if (r.status === "PENDING") {
                 actions = statusButton(r.id, "CONFIRMED", "Confirm", "") +
                           statusButton(r.id, "CANCELLED", "Cancel", "btn-red");
+            } else if (r.status === "CONFIRMED" && r.ended) {
+                actions = statusButton(r.id, "COMPLETED", "Complete", "");
             } else if (r.status === "CONFIRMED") {
                 actions = statusButton(r.id, "CANCELLED", "Cancel", "btn-red");
             }

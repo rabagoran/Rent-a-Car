@@ -33,7 +33,7 @@ fetch("/api/my-reservations")
 
             html += `
                 <tr>
-                    <td><img class="thumb" src="${r.image_url}" alt=""> ${esc(r.car)}</td>
+                    <td><img class="thumb" src="${esc(r.image_url || "images/no-photo.svg")}" alt=""> ${esc(r.car)}</td>
                     <td>${esc(r.location)}</td>
                     <td>${r.start_date}</td>
                     <td>${r.end_date}</td>

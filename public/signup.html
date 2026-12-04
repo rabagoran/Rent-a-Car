@@ -35,17 +35,17 @@
             <p class="message" id="message"></p>
             <div class="form-row">
                 <label>First name
-                    <input type="text" name="first_name" required>
+                    <input type="text" name="first_name" maxlength="50" required>
                 </label>
                 <label>Last name
-                    <input type="text" name="last_name" required>
+                    <input type="text" name="last_name" maxlength="50" required>
                 </label>
             </div>
             <label>Email
-                <input type="email" name="email" placeholder="you@example.com" required>
+                <input type="email" name="email" maxlength="150" placeholder="you@example.com" required>
             </label>
             <label>Phone
-                <input type="tel" name="phone">
+                <input type="tel" name="phone" maxlength="30">
             </label>
             <label>Password
                 <input type="password" name="password" minlength="8" required>

@@ -30,10 +30,12 @@ const CAR_STATUS = `
 app.use(express.urlencoded({ extended: false }));
 
 // Mban mend kush eshte i kycur (sesioni)
+// sameSite: faqet e huaja nuk mund te dergojne forma ne emer te perdoruesit
 app.use(session({
     secret: crypto.randomBytes(32).toString("hex"),
     resave: false,
-    saveUninitialized: false
+    saveUninitialized: false,
+    cookie: { sameSite: "lax" }
 }));
 
 // ---------- Ndihmese ----------
@@ -58,11 +60,40 @@ function back(res, page, type, text) {
     res.redirect(page + sign + type + "=" + encodeURIComponent(text));
 }
 
+// Kur ndodh nje gabim: detajet shkruhen ne konzole, perdoruesi sheh nje mesazh te thjeshte
+function fail(res, page, err) {
+    console.error(err.message);
+    back(res, page, "error", "Something went wrong. Please check the data and try again.");
+}
+
+// Nese nje rruge deshton (p.sh. databaza s'pergjigjet), gabimi shkon te pjesa "Gabimet"
+// ne fund te ketij file, dhe serveri vazhdon punen
+function safe(handler) {
+    return (req, res, next) => handler(req, res, next).catch(next);
+}
+
+// Data e sotme si "2026-12-04"
+function todayText() {
+    return new Date().toLocaleDateString("sv-SE");
+}
+
+// ID ne adrese duhet te jete numer, p.sh. /api/cars/5
+app.param("id", (req, res, next, id) => {
+    if (/^[0-9]{1,9}$/.test(id)) {
+        next();
+    } else {
+        res.status(404).json({ error: "Not found" });
+    }
+});
+
 // ---------- Faqet ----------
 
 // Faqet e dashboardit hapen vetem per adminin
+// (me shkronja te vogla, qe te mos anashkalohet me /Dashboard.html)
 app.use((req, res, next) => {
-    if (req.path.startsWith("/dashboard") && !isAdmin(req)) {
+    const page = decodeURIComponent(req.path).toLowerCase();
+
+    if (page.includes("dashboard") && !isAdmin(req)) {
         return back(res, "/login.html", "error", "Please log in as admin to open the dashboard.");
     }
     next();
@@ -70,7 +101,9 @@ app.use((req, res, next) => {
 
 // Faqja "My reservations" hapet vetem kur je i kycur
 app.use((req, res, next) => {
-    if (req.path === "/my-reservations.html" && !req.session.user) {
+    const page = decodeURIComponent(req.path).toLowerCase();
+
+    if (page.includes("my-reservations.html") && !req.session.user) {
         return back(res, "/login.html", "error", "Please log in to see your reservations.");
     }
     next();
@@ -84,6 +117,10 @@ app.use(express.static(path.join(__dirname, "public")));
 // Sign up: ruan klientin e ri
 app.post("/api/signup", async (req, res) => {
     const { first_name, last_name, email, phone, password } = req.body;
+
+    if (!first_name?.trim() || !last_name?.trim() || !/^\S+@\S+\.\S+$/.test(email)) {
+        return back(res, "/signup.html", "error", "Please write your name and a valid email.");
+    }
 
     if (!password || password.length < 8) {
         return back(res, "/signup.html", "error", "The password must have at least 8 characters.");
@@ -111,7 +148,7 @@ app.post("/api/signup", async (req, res) => {
 
         back(res, "/login.html", "success", "Your account was created. You can log in now.");
     } catch (err) {
-        back(res, "/signup.html", "error", err.message);
+        fail(res, "/signup.html", err);
     }
 });
 
@@ -139,7 +176,7 @@ app.post("/api/login", async (req, res) => {
             res.redirect("/index.html");
         }
     } catch (err) {
-        back(res, "/login.html", "error", err.message);
+        fail(res, "/login.html", err);
     }
 });
 
@@ -153,10 +190,42 @@ app.get("/api/me", (req, res) => {
     res.json(req.session.user || null);
 });
 
+// Ndrysho fjalekalimin (duhet edhe ai i vjetri)
+app.post("/api/change-password", safe(async (req, res) => {
+    const { old_password, new_password } = req.body;
+
+    if (!req.session.user) {
+        return back(res, "/login.html", "error", "Please log in first.");
+    }
+    if (!new_password || new_password.length < 8) {
+        return back(res, "/my-reservations.html", "error", "The new password must have at least 8 characters.");
+    }
+
+    const pool = await db;
+    const result = await pool.request()
+        .input("id", req.session.user.id)
+        .query("SELECT password_hash FROM users WHERE id = @id");
+
+    if (!checkPassword(old_password || "", result.recordset[0].password_hash)) {
+        return back(res, "/my-reservations.html", "error", "The current password is wrong.");
+    }
+
+    await pool.request()
+        .input("id", req.session.user.id)
+        .input("hash", hashPassword(new_password))
+        .query("UPDATE users SET password_hash = @hash WHERE id = @id");
+
+    back(res, "/my-reservations.html", "success", "Your password was changed.");
+}));
+
 // ---------- Contact ----------
 
 app.post("/api/contact", async (req, res) => {
     const { name, email, subject, message } = req.body;
+
+    if (!name?.trim() || !email?.trim() || !subject?.trim() || !message?.trim()) {
+        return back(res, "/contact.html", "error", "Please fill in all the fields.");
+    }
 
     try {
         const pool = await db;
@@ -170,7 +239,7 @@ app.post("/api/contact", async (req, res) => {
 
         back(res, "/contact.html", "success", "Thank you! Your message was sent.");
     } catch (err) {
-        back(res, "/contact.html", "error", err.message);
+        fail(res, "/contact.html", err);
     }
 });
 
@@ -181,6 +250,11 @@ app.post("/api/bookings", async (req, res) => {
     const user = req.session.user;
     const { car_id, location_id, start_date, end_date } = req.body;
 
+    // Nese ka gabim, kthehemi te forma me te njejten veture dhe te njejtat data
+    const page = "/booking.html?" + new URLSearchParams({
+        car: car_id || "", from: start_date || "", to: end_date || ""
+    });
+
     // 1. Vetem klientet e kycur mund te rezervojne
     if (!user) {
         return back(res, "/login.html", "error", "Please log in to book a car.");
@@ -190,14 +264,13 @@ app.post("/api/bookings", async (req, res) => {
     }
 
     // 2. Kontrollo datat
-    const today = new Date().toISOString().slice(0, 10);
-    if (start_date < today) {
-        return back(res, "/booking.html", "error", "The pick-up date can't be in the past.");
+    if (start_date < todayText()) {
+        return back(res, page, "error", "The pick-up date can't be in the past.");
     }
 
     const days = (new Date(end_date) - new Date(start_date)) / (1000 * 60 * 60 * 24);
-    if (!(days > 0)) {
-        return back(res, "/booking.html", "error", "The return date must be after the pick-up date.");
+    if (!Number.isInteger(days) || days < 1) {
+        return back(res, page, "error", "The return date must be after the pick-up date.");
     }
 
     try {
@@ -231,17 +304,17 @@ app.post("/api/bookings", async (req, res) => {
     } catch (err) {
         // Trigger-i ne databaze ndalon rezervimet qe mbivendosen
         if (err.message.includes("already booked")) {
-            return back(res, "/booking.html?car=" + car_id, "error",
+            return back(res, page, "error",
                 "This car is already booked for these dates. Please choose other dates or another car.");
         }
-        back(res, "/booking.html", "error", err.message);
+        fail(res, page, err);
     }
 });
 
 // ---------- My reservations (klienti) ----------
 
 // Rezervimet e klientit qe eshte i kycur
-app.get("/api/my-reservations", async (req, res) => {
+app.get("/api/my-reservations", safe(async (req, res) => {
     if (!req.session.user) {
         return res.status(401).json({ error: "Please log in" });
     }
@@ -264,10 +337,10 @@ app.get("/api/my-reservations", async (req, res) => {
             ORDER BY r.created_at DESC
         `);
     res.json(result.recordset);
-});
+}));
 
 // Klienti anulon rezervimin e vet (vetem kur eshte PENDING)
-app.post("/api/my-reservations/:id/cancel", async (req, res) => {
+app.post("/api/my-reservations/:id/cancel", safe(async (req, res) => {
     if (!req.session.user) {
         return back(res, "/login.html", "error", "Please log in first.");
     }
@@ -285,13 +358,13 @@ app.post("/api/my-reservations/:id/cancel", async (req, res) => {
     }
 
     back(res, "/my-reservations.html", "success", "Your reservation was cancelled.");
-});
+}));
 
 // ---------- Veturat, kategorite, lokacionet ----------
 
 // Veturat, me filtra opsionale nga adresa, p.sh.
 // /api/cars?category=5&transmission=AUTOMATIC&max_price=60&from=2026-12-10&to=2026-12-13
-app.get("/api/cars", async (req, res) => {
+app.get("/api/cars", async (req, res, next) => {
     const f = req.query;   // filtrat qe vijne nga adresa
 
     try {
@@ -348,13 +421,13 @@ app.get("/api/cars", async (req, res) => {
         `);
         res.json(result.recordset);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        next(err);
     }
 });
 
 // Datat kur nje veture eshte e zene (per faqen Book a car)
 // Kthen vetem datat, pa emrat e klienteve
-app.get("/api/cars/:id/booked", async (req, res) => {
+app.get("/api/cars/:id/booked", safe(async (req, res) => {
     const pool = await db;
     const result = await pool.request()
         .input("id", req.params.id)
@@ -368,33 +441,33 @@ app.get("/api/cars/:id/booked", async (req, res) => {
             ORDER BY reservations.start_date
         `);
     res.json(result.recordset);
-});
+}));
 
 // Nje veture (per formen Edit)
-app.get("/api/cars/:id", adminOnly, async (req, res) => {
+app.get("/api/cars/:id", adminOnly, safe(async (req, res) => {
     const pool = await db;
     const result = await pool.request()
         .input("id", req.params.id)
         .query("SELECT * FROM cars WHERE id = @id");
     res.json(result.recordset[0] || null);
-});
+}));
 
-app.get("/api/categories", async (req, res) => {
+app.get("/api/categories", safe(async (req, res) => {
     const pool = await db;
     const result = await pool.request().query("SELECT id, name FROM categories ORDER BY id");
     res.json(result.recordset);
-});
+}));
 
-app.get("/api/locations", async (req, res) => {
+app.get("/api/locations", safe(async (req, res) => {
     const pool = await db;
     const result = await pool.request().query("SELECT * FROM locations ORDER BY id");
     res.json(result.recordset);
-});
+}));
 
 // ---------- Dashboard (vetem admini) ----------
 
 // Numrat ne Overview
-app.get("/api/stats", adminOnly, async (req, res) => {
+app.get("/api/stats", adminOnly, safe(async (req, res) => {
     const pool = await db;
     const result = await pool.request().query(`
         SELECT
@@ -404,10 +477,10 @@ app.get("/api/stats", adminOnly, async (req, res) => {
             (SELECT COUNT(*) FROM users WHERE role = 'CLIENT') AS clients
     `);
     res.json(result.recordset[0]);
-});
+}));
 
 // Te gjitha rezervimet, me emrin e klientit, veturen dhe lokacionin
-app.get("/api/reservations", adminOnly, async (req, res) => {
+app.get("/api/reservations", adminOnly, safe(async (req, res) => {
     const pool = await db;
     const result = await pool.request().query(`
         SELECT r.id,
@@ -416,7 +489,8 @@ app.get("/api/reservations", adminOnly, async (req, res) => {
                l.name AS location,
                CONVERT(VARCHAR(10), r.start_date, 104) AS start_date,
                CONVERT(VARCHAR(10), r.end_date, 104) AS end_date,
-               r.total_price, r.status
+               r.total_price, r.status,
+               CASE WHEN r.end_date <= CAST(GETDATE() AS DATE) THEN 1 ELSE 0 END AS ended
         FROM reservations r
         JOIN users u ON u.id = r.user_id
         JOIN cars c ON c.id = r.car_id
@@ -424,31 +498,43 @@ app.get("/api/reservations", adminOnly, async (req, res) => {
         ORDER BY r.created_at DESC
     `);
     res.json(result.recordset);
-});
+}));
 
-// Confirm / Cancel nje rezervim
+// Confirm / Cancel / Complete nje rezervim
 app.post("/api/reservations/:id/status", adminOnly, async (req, res) => {
     const status = req.body.status;
 
-    if (status !== "CONFIRMED" && status !== "CANCELLED") {
+    // Cili ndryshim lejohet dhe kur
+    let condition = "";
+    if (status === "CONFIRMED") {
+        condition = "status = 'PENDING'";
+    } else if (status === "CANCELLED") {
+        condition = "status IN ('PENDING', 'CONFIRMED')";
+    } else if (status === "COMPLETED") {
+        condition = "status = 'CONFIRMED' AND end_date <= CAST(GETDATE() AS DATE)";
+    } else {
         return back(res, "/dashboard-reservations.html", "error", "Unknown status.");
     }
 
     try {
         const pool = await db;
-        await pool.request()
+        const result = await pool.request()
             .input("id", req.params.id)
             .input("status", status)
-            .query("UPDATE reservations SET status = @status WHERE id = @id");
+            .query("UPDATE reservations SET status = @status WHERE id = @id AND " + condition);
+
+        if (result.rowsAffected[0] === 0) {
+            return back(res, "/dashboard-reservations.html", "error", "This reservation can't be changed.");
+        }
 
         back(res, "/dashboard-reservations.html", "success", "Reservation updated.");
     } catch (err) {
-        back(res, "/dashboard-reservations.html", "error", err.message);
+        fail(res, "/dashboard-reservations.html", err);
     }
 });
 
 // Klientet, me numrin e rezervimeve te secilit
-app.get("/api/clients", adminOnly, async (req, res) => {
+app.get("/api/clients", adminOnly, safe(async (req, res) => {
     const pool = await db;
     const result = await pool.request().query(`
         SELECT u.id,
@@ -461,7 +547,20 @@ app.get("/api/clients", adminOnly, async (req, res) => {
         ORDER BY u.created_at DESC
     `);
     res.json(result.recordset);
-});
+}));
+
+// Klienti e ka harruar fjalekalimin: admini i krijon nje te perkohshem
+app.post("/api/clients/:id/reset-password", adminOnly, safe(async (req, res) => {
+    const password = crypto.randomBytes(5).toString("hex");
+
+    const pool = await db;
+    await pool.request()
+        .input("id", req.params.id)
+        .input("hash", hashPassword(password))
+        .query("UPDATE users SET password_hash = @hash WHERE id = @id AND role = 'CLIENT'");
+
+    res.json({ password: password });
+}));
 
 // Te dhenat e formes Add car / Edit car
 function carData(request, form) {
@@ -492,7 +591,7 @@ app.post("/api/cars", adminOnly, async (req, res) => {
         `);
         back(res, "/dashboard-cars.html", "success", "The car was added.");
     } catch (err) {
-        back(res, "/dashboard-add-car.html", "error", err.message);
+        fail(res, "/dashboard-add-car.html", err);
     }
 });
 
@@ -511,7 +610,7 @@ app.post("/api/cars/:id", adminOnly, async (req, res) => {
             `);
         back(res, "/dashboard-cars.html", "success", "The car was updated.");
     } catch (err) {
-        back(res, "/dashboard-add-car.html", "error", err.message);
+        fail(res, "/dashboard-add-car.html?id=" + req.params.id, err);
     }
 });
 
@@ -529,7 +628,7 @@ app.post("/api/cars/:id/delete", adminOnly, async (req, res) => {
 });
 
 // Raportet per dashboardin
-app.get("/api/reports", adminOnly, async (req, res) => {
+app.get("/api/reports", adminOnly, safe(async (req, res) => {
     const pool = await db;
 
     // 1. Te ardhurat totale (rezervimet e konfirmuara dhe te perfunduara)
@@ -584,10 +683,10 @@ app.get("/api/reports", adminOnly, async (req, res) => {
         byStatus: byStatus.recordset,
         byLocation: byLocation.recordset
     });
-});
+}));
 
 // Mesazhet nga forma Contact
-app.get("/api/messages", adminOnly, async (req, res) => {
+app.get("/api/messages", adminOnly, safe(async (req, res) => {
     const pool = await db;
     const result = await pool.request().query(`
         SELECT id, name, email, subject, message,
@@ -596,17 +695,17 @@ app.get("/api/messages", adminOnly, async (req, res) => {
         ORDER BY created_at DESC
     `);
     res.json(result.recordset);
-});
+}));
 
 // Fshij nje mesazh
-app.post("/api/messages/:id/delete", adminOnly, async (req, res) => {
+app.post("/api/messages/:id/delete", adminOnly, safe(async (req, res) => {
     const pool = await db;
     await pool.request()
         .input("id", req.params.id)
         .query("DELETE FROM contact_messages WHERE id = @id");
 
     back(res, "/dashboard-messages.html", "success", "The message was deleted.");
-});
+}));
 
 // Shto lokacion
 app.post("/api/locations", adminOnly, async (req, res) => {
@@ -623,8 +722,49 @@ app.post("/api/locations", adminOnly, async (req, res) => {
 
         back(res, "/dashboard-locations.html", "success", "The location was added.");
     } catch (err) {
-        back(res, "/dashboard-locations.html", "error", err.message);
+        fail(res, "/dashboard-locations.html", err);
     }
+});
+
+// Ndrysho lokacion
+app.post("/api/locations/:id", adminOnly, async (req, res) => {
+    const { name, city, address, phone } = req.body;
+
+    try {
+        const pool = await db;
+        await pool.request()
+            .input("id", req.params.id)
+            .input("name", name)
+            .input("city", city)
+            .input("address", address || null)
+            .input("phone", phone || null)
+            .query(`UPDATE locations SET name = @name, city = @city, address = @address, phone = @phone
+                    WHERE id = @id`);
+
+        back(res, "/dashboard-locations.html", "success", "The location was updated.");
+    } catch (err) {
+        fail(res, "/dashboard-locations.html", err);
+    }
+});
+
+// Fshij lokacion
+app.post("/api/locations/:id/delete", adminOnly, async (req, res) => {
+    try {
+        const pool = await db;
+        await pool.request()
+            .input("id", req.params.id)
+            .query("DELETE FROM locations WHERE id = @id");
+        back(res, "/dashboard-locations.html", "success", "The location was deleted.");
+    } catch (err) {
+        back(res, "/dashboard-locations.html", "error", "This location has cars or reservations, so it can't be deleted.");
+    }
+});
+
+// ---------- Gabimet ----------
+
+app.use((err, req, res, next) => {
+    console.error(err.message);
+    res.status(500).json({ error: "Something went wrong. Please try again." });
 });
 
 // ---------- Nis serverin ----------

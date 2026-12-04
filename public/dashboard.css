@@ -130,6 +130,22 @@ body {
     font-size: 18px;
 }
 
+/* Tabelat e gjera te zene krejt ne ekran */
+.content th,
+.content td {
+    padding-left: 7px;
+    padding-right: 7px;
+}
+
+/* Emri i gjate (p.sh. i vetures) kalon ne rresht te ri */
+.content td:nth-child(2) {
+    white-space: normal;
+}
+
+.content td .btn-small {
+    padding: 6px 11px;
+}
+
 /* Forma ne dashboard */
 .panel .form-box {
     max-width: 720px;

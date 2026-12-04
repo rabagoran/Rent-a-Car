@@ -149,7 +149,45 @@ INSERT INTO cars (category_id, location_id, brand, model, year, transmission, fu
     (9, 4, N'Ford', N'Mustang', 2025, N'AUTOMATIC', N'PETROL', 4, 110, N'images/cars/ford-mustang.jpg');
 GO
 
+-- =============================================
+-- Te dhena per demonstrim: 3 kliente, 8 rezervime, 2 mesazhe
+-- Fjalekalimi i te tre klienteve: Klient123
+-- Datat llogariten nga dita kur ekzekutohet ky skript.
+-- =============================================
+
+INSERT INTO users (first_name, last_name, email, phone, password_hash, created_at) VALUES
+    (N'Arta', N'Krasniqi', N'arta@example.com', N'044 000 001', N'2a6870561aad2e43008f60618b4541e6:82cd4e89fcbad0b8ca2b98fbed0946e1f3c1e7ca4e6af72cb317a65fd6b2a22b74000e64353a520fd90fa28201a7e51ef63e4d343cd4198937c12ee9c2d68534', DATEADD(DAY, -75, SYSDATETIME())),
+    (N'Blerim', N'Gashi', N'blerim@example.com', N'044 000 002', N'207cf4bf13befc7be1132027627435f7:f0b646892d461e275ebddb6e5e3fb0356ce0ac83c3ad73fc2b0b45a43807c8de746c7b69aea3bbb075c13c44579236a0d4cee0e57ea80f09273d0a8e0c941453', DATEADD(DAY, -75, SYSDATETIME())),
+    (N'Dafina', N'Berisha', N'dafina@example.com', N'044 000 003', N'97a47943d6cdaac4fe053fc1a3c2c798:bf9feb3ce940bea4d57740607fe9206eff6ec512f6ecf91ff3cdf2b542d0aea7a70a2c9da8eea80f653558c174d2482602c67cafc8492f3b1952993c85320157', DATEADD(DAY, -75, SYSDATETIME()));
+
+-- Kolonat: klienti, modeli, krijuar para sa ditesh, fillon pas sa ditesh, sa dite zgjat, statusi
+INSERT INTO reservations (user_id, car_id, pickup_location_id, start_date, end_date, total_price, status, created_at)
+SELECT u.id, c.id, c.location_id,
+       DATEADD(DAY, d.start_day, CAST(GETDATE() AS DATE)),
+       DATEADD(DAY, d.start_day + d.days, CAST(GETDATE() AS DATE)),
+       d.days * c.price_per_day, d.status,
+       DATEADD(DAY, -d.created, SYSDATETIME())
+FROM (VALUES
+    (N'arta@example.com',   N'Golf',     70, -65, 4, N'COMPLETED'),
+    (N'blerim@example.com', N'Tucson',   58, -52, 3, N'COMPLETED'),
+    (N'dafina@example.com', N'Golf',     38, -33, 5, N'COMPLETED'),
+    (N'blerim@example.com', N'Octavia',  30, -24, 2, N'CANCELLED'),
+    (N'arta@example.com',   N'Corolla',   6,  -1, 4, N'CONFIRMED'),
+    (N'dafina@example.com', N'3 Series',  4,   6, 3, N'CONFIRMED'),
+    (N'blerim@example.com', N'Duster',    1,   9, 5, N'PENDING'),
+    (N'arta@example.com',   N'Model 3',   0,  15, 2, N'PENDING')
+) AS d (email, model, created, start_day, days, status)
+JOIN users u ON u.email = d.email
+JOIN cars c ON c.model = d.model;
+
+INSERT INTO contact_messages (name, email, subject, message) VALUES
+    (N'Dafina Berisha', N'dafina@example.com', N'Child seat', N'Hello, can I get a child seat with the car?'),
+    (N'Luan Hoxha', N'luan@example.com', N'Airport pick-up', N'Is it possible to pick up the car at the airport at 22:00?');
+GO
+
 -- Kontrollo qe gjithcka u krijua:
 SELECT 'categories' AS tabela, COUNT(*) AS rreshta FROM categories
 UNION ALL SELECT 'locations', COUNT(*) FROM locations
-UNION ALL SELECT 'cars',      COUNT(*) FROM cars;
+UNION ALL SELECT 'cars',      COUNT(*) FROM cars
+UNION ALL SELECT 'users',     COUNT(*) FROM users
+UNION ALL SELECT 'reservations', COUNT(*) FROM reservations;

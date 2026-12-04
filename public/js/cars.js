@@ -38,10 +38,13 @@ if (filterForm) {
         }
     });
 
-    // Datat nuk mund te jene ne te kaluaren
-    const today = new Date().toISOString().slice(0, 10);
-    filterForm.from.min = today;
-    filterForm.to.min = today;
+    linkDates(filterForm.from, filterForm.to);
+
+    // Duhen te dyja datat ose asnjera
+    filterForm.addEventListener("change", () => {
+        filterForm.from.required = filterForm.to.value !== "";
+        filterForm.to.required = filterForm.from.value !== "";
+    });
 }
 
 // Butoni "Book" merr me vete edhe datat, nese jane zgjedhur
@@ -75,7 +78,7 @@ fetch("/api/cars" + window.location.search)
             html += `
                 <div class="car">
                     <div class="car-image">
-                        <img src="${car.image_url}" alt="${esc(car.brand)} ${esc(car.model)}">
+                        <img src="${esc(car.image_url || "images/no-photo.svg")}" alt="${esc(car.brand)} ${esc(car.model)}">
                         <span class="car-tag">${esc(car.category)}</span>
                     </div>
                     <div class="car-info">
